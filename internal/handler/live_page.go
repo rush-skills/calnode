@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/calnode/calnode/internal/i18n"
+	"golang.org/x/text/language"
 )
 
 //go:embed templates/live.html
@@ -90,6 +91,12 @@ const liveStatusLangMax = 35
 func (h *Handler) liveStatusLocale(r *http.Request, lang string) *i18n.Locale {
 	if len(lang) > liveStatusLangMax {
 		lang = lang[:liveStatusLangMax]
+	}
+	// Canonical case first ("fr-ca" -> "fr-CA"): the override step matches a code
+	// exactly, then falls back to the primary language, so a lowercase region tag
+	// would otherwise get fr rather than fr-CA.
+	if tag, err := language.Parse(lang); err == nil {
+		lang = tag.String()
 	}
 	return i18n.ResolveWithFallback(lang, lang, h.loadBranding(r.Context()).FallbackLocale)
 }
