@@ -24,16 +24,22 @@
 	import { Combobox } from '$lib/components/ui/combobox';
 	import { prefs, timezoneOptions, canonicalTz, weekDays } from '$lib/prefs';
 	import { t, tr, localeTag } from '$lib/i18n';
+	import OpenHoursCard from '$lib/components/live-events/open-hours-card.svelte';
+	import SessionCalendar from '$lib/components/live-events/session-calendar.svelte';
+	import {
+		OFFICE_HOURS,
+		SESSION_TYPES,
+		kindLabel,
+		localYMD,
+		normKind,
+		prefixedTitle,
+		typeOptions,
+		type SessionType
+	} from '$lib/live-sessions';
 	import { toast } from 'svelte-sonner';
 
-	// Kinds are free-form slugs; show "office_hours" as "Office hours".
-	function kindLabel(k: string) {
-		const s = (k || '').replace(/[_-]+/g, ' ').trim();
-		return s ? s[0].toUpperCase() + s.slice(1) : '';
-	}
-	function normKind(k: string) {
-		return k.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^[_-]+/, '').slice(0, 40);
-	}
+	// The page offers three session types instead of a free-text kind ($lib/live-sessions).
+	const [, WEBINAR, ONBOARDING] = SESSION_TYPES;
 	const POLL_MS = 30_000;
 
 	let items = $state<LiveEvent[]>([]);
@@ -49,7 +55,12 @@
 	let series = $state<LiveSeries[]>([]);
 	const knownKinds = $derived(
 		Array.from(
-			new Set(['office_hours', ...items.map((e) => e.kind), ...history.map((e) => e.kind), ...series.map((s) => s.kind)])
+			new Set([
+				...SESSION_TYPES.map((t) => t.kind),
+				...items.map((e) => e.kind),
+				...history.map((e) => e.kind),
+				...series.map((s) => s.kind)
+			])
 		).sort()
 	);
 	let members = $state<TeamMember[]>([]);
@@ -62,10 +73,16 @@
 	let createOpen = $state(false);
 	let creating = $state(false);
 	let createError = $state('');
+	// Which button opened the dialog. A type card fixes the kind and the start of the title;
+	// "New live event" passes null, for a session of any kind with its title as typed.
+	// ($state.raw: the dialog compares it with the constants by identity.)
+	let createType = $state.raw<SessionType | null>(WEBINAR);
 	const emptyForm = () => ({
+		// The topic (the whole title of a custom session); the saved title is createTitle.
 		title: '',
 		description: '',
-		kind: 'office_hours',
+		// Only a custom session shows a kind field; a type card sets the kind itself.
+		kind: OFFICE_HOURS,
 		start_date: '',
 		start_time: '',
 		end_date: '',
@@ -78,6 +95,51 @@
 		invite_default_participants: true
 	});
 	let form = $state(emptyForm());
+	const createTitle = $derived(prefixedTitle(createType?.titlePrefix ?? '', form.title));
+	const createKind = $derived(createType?.kind ?? (normKind(form.kind) || OFFICE_HOURS));
+	const CREATE_HEADINGS = new Map<SessionType | null, string>([
+		[null, 'liveEvents.create.title'],
+		[WEBINAR, 'liveEvents.create.webinarTitle'],
+		[ONBOARDING, 'liveEvents.create.onboardingTitle']
+	]);
+	const createHeading = $derived(CREATE_HEADINGS.get(createType) ?? 'liveEvents.create.title');
+
+	// ---- List or calendar (remembered per browser) ----
+	const VIEW_KEY = 'calnode-live-events-view';
+	type SessionView = 'calendar' | 'list';
+	function storedView(): SessionView {
+		try {
+			return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'calendar';
+		} catch {
+			return 'calendar';
+		}
+	}
+	let view = $state<SessionView>(storedView());
+	function setView(v: SessionView) {
+		view = v;
+		try {
+			localStorage.setItem(VIEW_KEY, v);
+		} catch {
+			// Private mode: the choice just lasts for this visit.
+		}
+	}
+	// The calendar shows what is loaded: everything scheduled or live, plus the history pages.
+	const calendarEvents = $derived([...new Map([...history, ...items].map((e) => [e.id, e])).values()]);
+
+	// ---- Session detail (opened from the calendar) ----
+	let detailOpen = $state(false);
+	let detailId = $state('');
+	const detail = $derived(calendarEvents.find((e) => e.id === detailId) ?? null);
+	function openDetail(e: LiveEvent) {
+		detailId = e.id;
+		detailOpen = true;
+	}
+	// Runs a row action from the detail dialog, which closes first so the two do not stack.
+	function fromDetail(action: (e: LiveEvent) => void) {
+		const e = detail;
+		detailOpen = false;
+		if (e) action(e);
+	}
 
 	// ---- Confirm dialog (End / Cancel) ----
 	let confirmOpen = $state(false);
@@ -92,7 +154,7 @@
 	const origin = $derived(typeof window !== 'undefined' ? window.location.origin : '');
 	const livePageURL = $derived(`${origin}/live${embedKind ? `?kind=${encodeURIComponent(embedKind)}` : ''}`);
 	const iframeSnippet = $derived(
-		`<iframe src="${livePageURL}" title="${embedKind ? kindLabel(embedKind) : $t('liveEvents.embed.iframeTitle')}" width="100%" height="320" style="border:0;border-radius:12px" loading="lazy"></iframe>`
+		`<iframe src="${livePageURL}" title="${embedKind ? kindLabel(embedKind, $t) : $t('liveEvents.embed.iframeTitle')}" width="100%" height="320" style="border:0;border-radius:12px" loading="lazy"></iframe>`
 	);
 	const widgetSnippet = $derived(
 		`<script src="${origin}/live-widget.js" async><\/script>\n<calnode-live${embedKind ? ` data-kind="${embedKind}"` : ''} data-poll="30"></calnode-live>`
@@ -101,7 +163,12 @@
 	async function load(quiet = false) {
 		try {
 			const res = await api.get<{ live_events: LiveEvent[] }>('/v1/live-events?status=active&limit=200');
-			items = res.live_events ?? [];
+			const next = res.live_events ?? [];
+			// A session that left the active list ended or was cancelled (by the switch, the
+			// sweep, another tab): it is in the history now, so that is read again.
+			const finished = items.some((e) => !next.some((n) => n.id === e.id));
+			items = next;
+			if (finished) loadHistory(true);
 		} catch (e: any) {
 			if (!quiet) toast.error(e.message || tr('liveEvents.error.load'));
 		} finally {
@@ -165,12 +232,6 @@
 		const d = new Date(`${date}T${time || '00:00'}:00`);
 		return isNaN(d.getTime()) ? null : d.toISOString();
 	}
-	// The viewer's LOCAL calendar day as YYYY-MM-DD. toISOString() would give the UTC day,
-	// which after ~19:00 in UTC-5 (or before 05:30 in Kolkata) is a different date.
-	function localYMD(d = new Date()): string {
-		const p = (n: number) => String(n).padStart(2, '0');
-		return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-	}
 	// RFC3339 → the local date and HH:MM the form inputs want (the inverse of toISO).
 	function fromISO(iso: string | null): { date: string; time: string } {
 		if (!iso) return { date: '', time: '' };
@@ -216,53 +277,62 @@
 		return !!u && (u.is_admin || e.created_by === u.id || e.host_user_id === u.id);
 	}
 
-	function openCreate() {
+	function openCreate(type: SessionType | null) {
+		createType = type;
 		form = emptyForm();
 		createError = '';
 		createOpen = true;
 	}
 
-	async function create() {
+	// The schedule fields of a new session, from the form. Returns the problem, or ''.
+	function applyCreateSchedule(body: LiveEventInput): string {
+		if (form.start_now) return applyEndToday(body);
+		const problem = scheduleProblem(form);
+		if (problem) return problem;
+		const start = toISO(form.start_date, form.start_time);
+		const end = toISO(form.end_date || form.start_date, form.end_time);
+		if (form.start_date && !start) return tr('liveEvents.validation.startInvalid');
+		if (start) body.scheduled_start_at = start;
+		if (form.end_time && end) body.scheduled_end_at = end;
+		return '';
+	}
+	function applyEndToday(body: LiveEventInput): string {
+		if (!form.end_time) return '';
+		const end = toISO(form.end_date || localYMD(), form.end_time);
+		if (!end || new Date(end) <= new Date()) return tr('liveEvents.validation.endAfterNow');
+		body.scheduled_end_at = end;
+		return '';
+	}
+
+	// `another` keeps the dialog open with the topic cleared, for scheduling several ahead.
+	async function create(another = false) {
 		createError = '';
 		if (!form.title.trim()) {
 			createError = tr('liveEvents.validation.title');
 			return;
 		}
 		const body: LiveEventInput = {
-			title: form.title.trim(),
+			title: createTitle,
 			description: form.description.trim(),
-			kind: normKind(form.kind) || 'office_hours',
+			kind: createKind,
 			start_now: form.start_now,
 			auto_start: form.auto_start,
 			auto_end: form.auto_end,
 			invite_default_participants: form.invite_default_participants
 		};
-		if (!form.start_now) {
-			createError = scheduleProblem(form);
-			if (createError) return;
-			const start = toISO(form.start_date, form.start_time);
-			const end = toISO(form.end_date || form.start_date, form.end_time);
-			if (form.start_date && !start) {
-				createError = tr('liveEvents.validation.startInvalid');
-				return;
-			}
-			if (start) body.scheduled_start_at = start;
-			if (form.end_time && end) body.scheduled_end_at = end;
-		} else if (form.end_time) {
-			const end = toISO(form.end_date || localYMD(), form.end_time);
-			if (!end || new Date(end) <= new Date()) {
-				createError = tr('liveEvents.validation.endAfterNow');
-				return;
-			}
-			body.scheduled_end_at = end;
-		}
+		createError = applyCreateSchedule(body);
+		if (createError) return;
 		if (form.join_url.trim()) body.join_url = form.join_url.trim();
 		if (form.host_user_id) body.host_user_id = form.host_user_id;
 		creating = true;
 		try {
 			const ev = await api.post<LiveEvent>('/v1/live-events', body);
 			items = [ev, ...items];
-			createOpen = false;
+			createOpen = another;
+			if (another) {
+				form = { ...form, title: '', description: '' };
+				document.getElementById('le-title')?.focus();
+			}
 			toast.success(ev.status === 'live' ? tr('liveEvents.toast.live') : tr('liveEvents.toast.scheduled'));
 			await load(true);
 		} catch (e: any) {
@@ -325,7 +395,7 @@
 		const body: LiveEventInput = {
 			title: editForm.title.trim(),
 			description: editForm.description.trim(),
-			kind: normKind(editForm.kind) || 'office_hours',
+			kind: editForm.kind,
 			join_url: editForm.join_url.trim(),
 			auto_start: editForm.auto_start,
 			auto_end: editForm.auto_end,
@@ -453,7 +523,7 @@
 	const emptySeries = () => ({
 		title: '',
 		description: '',
-		kind: 'office_hours',
+		kind: OFFICE_HOURS,
 		host_user_ids: [] as string[],
 		timezone: canonicalTz($prefs.timezone || browserTz),
 		weekdays: [] as number[],
@@ -552,7 +622,7 @@
 		const body: LiveSeriesInput = {
 			title: sForm.title.trim(),
 			description: sForm.description.trim(),
-			kind: normKind(sForm.kind) || 'office_hours',
+			kind: sForm.kind,
 			timezone: sForm.timezone,
 			weekdays: sForm.weekdays,
 			interval_weeks: Math.max(1, Math.floor(sForm.interval_weeks || 1)),
@@ -610,19 +680,33 @@
 	onConfirm={() => pendingAction?.()}
 />
 
-{#snippet kindField(id: string, value: string, set: (v: string) => void, showHint: boolean)}
+{#snippet typeField(id: string, value: string, set: (v: string) => void)}
+	<div class="space-y-1.5">
+		<Label for={id}>{$t('liveEvents.form.type')}</Label>
+		<Select.Root type="single" {value} onValueChange={(v) => v && set(v)}>
+			<Select.Trigger {id} class="w-full">{kindLabel(value, $t)}</Select.Trigger>
+			<Select.Content>
+				{#each typeOptions(value) as k (k)}
+					<Select.Item value={k} label={kindLabel(k, $t)}>{kindLabel(k, $t)}</Select.Item>
+				{/each}
+			</Select.Content>
+		</Select.Root>
+	</div>
+{/snippet}
+
+{#snippet kindField(id: string, value: string, set: (v: string) => void)}
 	<div class="space-y-1.5">
 		<Label for={id}>{$t('liveEvents.form.kind')}</Label>
-		<Input {id} list="{id}-options" {value} oninput={(e) => set((e.currentTarget as HTMLInputElement).value)} placeholder="office_hours" />
+		<Input {id} list="{id}-options" {value} oninput={(e) => set((e.currentTarget as HTMLInputElement).value)} placeholder={OFFICE_HOURS} />
 		<datalist id="{id}-options">
-			{#each knownKinds as k}<option value={k}>{kindLabel(k)}</option>{/each}
+			{#each knownKinds as k}<option value={k}>{kindLabel(k, $t)}</option>{/each}
 		</datalist>
 		{#if value.trim() && normKind(value) !== value.trim()}
 			<p class="text-xs text-muted-foreground">
-				{$t('liveEvents.form.kindSavedAs')} <code class="font-mono">{normKind(value) || 'office_hours'}</code>
+				{$t('liveEvents.form.kindSavedAs')} <code class="font-mono">{normKind(value) || OFFICE_HOURS}</code>
 			</p>
 		{/if}
-		{#if showHint}<p class="text-xs text-muted-foreground">{$t('liveEvents.form.kindHint')}</p>{/if}
+		<p class="text-xs text-muted-foreground">{$t('liveEvents.form.kindHint')}</p>
 	</div>
 {/snippet}
 
@@ -636,10 +720,48 @@
 	</label>
 {/snippet}
 
+<Dialog.Root bind:open={detailOpen}>
+	<Dialog.Content class="max-w-md">
+		{#if detail}
+			<Dialog.Header>
+				<Dialog.Title>{detail.title}</Dialog.Title>
+				<Dialog.Description>{kindLabel(detail.kind, $t)} · {schedule(detail)}</Dialog.Description>
+			</Dialog.Header>
+			<div class="space-y-3 text-sm">
+				<div class="flex flex-wrap items-center gap-2">
+					<Badge variant={badgeVariant(detail.status)}>{statusLabel(detail.status)}</Badge>
+					{#if detail.series_id}<Badge variant="outline">{$t('liveEvents.recurringBadge')}</Badge>{/if}
+					<span class="text-muted-foreground">{$t('liveEvents.table.host')}: {detail.host_name || $t('common.emDash')}</span>
+				</div>
+				{#if detail.description}<p class="whitespace-pre-line text-muted-foreground">{detail.description}</p>{/if}
+				{#if detail.join_url}
+					<div class="flex items-center gap-2">
+						<a href={detail.join_url} target="_blank" rel="noopener noreferrer" class="min-w-0 flex-1 truncate text-xs underline">{detail.join_url}</a>
+						<Button variant="ghost" size="sm" onclick={() => copy(detail!.join_url, tr('liveEvents.table.joinLink'))}>{$t('common.copy')}</Button>
+					</div>
+				{/if}
+			</div>
+			<Dialog.Footer class="mt-2">
+				{#if canManage(detail) && (detail.status === 'scheduled' || detail.status === 'live')}
+					<Button variant="ghost" class="text-destructive" onclick={() => fromDetail(askCancel)}>{$t('liveEvents.tooltip.cancel')}</Button>
+					<Button variant="outline" onclick={() => fromDetail(openEdit)}>{$t('liveEvents.tooltip.edit')}</Button>
+					{#if detail.status === 'scheduled'}
+						<Button onclick={() => fromDetail(start)}>{$t('liveEvents.tooltip.startNow')}</Button>
+					{:else}
+						<Button onclick={() => fromDetail(askEnd)}>{$t('liveEvents.tooltip.end')}</Button>
+					{/if}
+				{:else}
+					<Button variant="outline" onclick={() => (detailOpen = false)}>{$t('common.close')}</Button>
+				{/if}
+			</Dialog.Footer>
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
+
 <Dialog.Root bind:open={createOpen}>
 	<Dialog.Content class="max-w-lg">
 		<Dialog.Header>
-			<Dialog.Title>{$t('liveEvents.create.title')}</Dialog.Title>
+			<Dialog.Title>{$t(createHeading)}</Dialog.Title>
 			<Dialog.Description>{$t('liveEvents.create.description')}</Dialog.Description>
 		</Dialog.Header>
 
@@ -649,16 +771,26 @@
 
 		<div class="space-y-4">
 			<div class="space-y-1.5">
-				<Label for="le-title">{$t('liveEvents.form.title')}</Label>
-				<Input id="le-title" bind:value={form.title} placeholder={$t('liveEvents.form.titlePlaceholder')} maxlength={200} />
+				<Label for="le-title">{$t(createType ? 'liveEvents.form.topic' : 'liveEvents.form.title')}</Label>
+				<Input
+					id="le-title"
+					bind:value={form.title}
+					placeholder={$t(createType ? 'liveEvents.form.topicPlaceholder' : 'liveEvents.form.titlePlaceholder')}
+					maxlength={180}
+				/>
+				{#if createType && createTitle}
+					<p class="text-xs text-muted-foreground">{$t('liveEvents.form.savedAs', { title: createTitle })}</p>
+				{/if}
 			</div>
 			<div class="space-y-1.5">
 				<Label for="le-desc">{$t('liveEvents.form.description')} <span class="font-normal text-muted-foreground">{$t('common.optional')}</span></Label>
 				<Textarea id="le-desc" rows={3} bind:value={form.description} placeholder={$t('liveEvents.form.descriptionPlaceholder')} />
 			</div>
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-				{@render kindField('le-kind', form.kind, (v) => (form.kind = v), true)}
-				{#if $currentUser?.is_admin && members.length > 0}
+			{#if !createType}
+				{@render kindField('le-kind', form.kind, (v) => (form.kind = v))}
+			{/if}
+			{#if $currentUser?.is_admin && members.length > 0}
+				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 					<div class="space-y-1.5">
 						<Label for="le-host">{$t('liveEvents.form.host')}</Label>
 						<Select.Root type="single" value={form.host_user_id} onValueChange={(v) => (form.host_user_id = v ?? '')}>
@@ -673,8 +805,8 @@
 							</Select.Content>
 						</Select.Root>
 					</div>
-				{/if}
-			</div>
+				</div>
+			{/if}
 
 			<label class="flex items-center gap-2 text-sm">
 				<Checkbox bind:checked={form.start_now} />
@@ -706,27 +838,35 @@
 				</div>
 			{/if}
 
-			<div class="space-y-1.5">
-				<Label for="le-join">{$t('liveEvents.form.joinLink')} <span class="font-normal text-muted-foreground">{$t('liveEvents.form.optionalOverride')}</span></Label>
-				<Input id="le-join" type="url" bind:value={form.join_url} placeholder="https://…" />
-			</div>
+			<details class="rounded-md border px-3 py-2">
+				<summary class="cursor-pointer text-sm font-medium">{$t('liveEvents.form.moreOptions')}</summary>
+				<div class="mt-3 space-y-4">
+					<div class="space-y-1.5">
+						<Label for="le-join">{$t('liveEvents.form.joinLink')} <span class="font-normal text-muted-foreground">{$t('liveEvents.form.optionalOverride')}</span></Label>
+						<Input id="le-join" type="url" bind:value={form.join_url} placeholder="https://…" />
+					</div>
 
-			<div class="flex flex-wrap gap-6">
-				<label class="flex items-center gap-2 text-sm">
-					<Switch bind:checked={form.auto_start} />
-					{$t('liveEvents.form.autoStart')}
-				</label>
-				<label class="flex items-center gap-2 text-sm">
-					<Switch bind:checked={form.auto_end} />
-					{$t('liveEvents.form.autoEnd')}
-				</label>
-			</div>
-			{@render inviteSwitch(form.invite_default_participants, (v) => (form.invite_default_participants = v))}
+					<div class="flex flex-wrap gap-6">
+						<label class="flex items-center gap-2 text-sm">
+							<Switch bind:checked={form.auto_start} />
+							{$t('liveEvents.form.autoStart')}
+						</label>
+						<label class="flex items-center gap-2 text-sm">
+							<Switch bind:checked={form.auto_end} />
+							{$t('liveEvents.form.autoEnd')}
+						</label>
+					</div>
+					{@render inviteSwitch(form.invite_default_participants, (v) => (form.invite_default_participants = v))}
+				</div>
+			</details>
 		</div>
 
 		<Dialog.Footer class="mt-2">
 			<Button variant="outline" onclick={() => (createOpen = false)} disabled={creating}>{$t('common.cancel')}</Button>
-			<Button onclick={create} disabled={creating}>
+			{#if !form.start_now}
+				<Button variant="outline" onclick={() => create(true)} disabled={creating}>{$t('liveEvents.create.another')}</Button>
+			{/if}
+			<Button onclick={() => create()} disabled={creating}>
 				{creating ? $t('common.saving') : form.start_now ? $t('liveEvents.create.goLive') : $t('liveEvents.create.schedule')}
 			</Button>
 		</Dialog.Footer>
@@ -757,7 +897,7 @@
 				<Textarea id="le-edit-desc" rows={3} bind:value={editForm.description} />
 			</div>
 			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-				{@render kindField('le-edit-kind', editForm.kind, (v) => (editForm.kind = v), false)}
+				{@render typeField('le-edit-kind', editForm.kind, (v) => (editForm.kind = v))}
 				{#if $currentUser?.is_admin && members.length > 0}
 					<div class="space-y-1.5">
 						<Label for="le-edit-host">{$t('liveEvents.form.host')}</Label>
@@ -850,7 +990,7 @@
 				<Textarea id="ls-desc" rows={2} bind:value={sForm.description} />
 			</div>
 			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-				{@render kindField('ls-kind', sForm.kind, (v) => (sForm.kind = v), false)}
+				{@render typeField('ls-kind', sForm.kind, (v) => (sForm.kind = v))}
 				<div class="space-y-1.5">
 					<Label for="ls-tz">{$t('liveEvents.series.timezone')}</Label>
 					<Combobox items={timezoneOptions(sForm.timezone)} bind:value={sForm.timezone} placeholder={$t('liveEvents.series.timezone')} />
@@ -986,10 +1126,24 @@
 		<h1 class="text-2xl font-semibold tracking-tight">{$t('liveEvents.title')}</h1>
 		<p class="mt-1 text-sm text-muted-foreground">{$t('liveEvents.subtitle')}</p>
 	</div>
-	<div class="flex gap-2">
+	<div class="flex flex-wrap gap-2">
 		<Button variant="outline" onclick={() => openSeries(null)}>{$t('liveEvents.series.new')}</Button>
-		<Button onclick={openCreate}>{$t('liveEvents.new')}</Button>
+		<Button variant="outline" onclick={() => openCreate(null)}>{$t('liveEvents.new')}</Button>
 	</div>
+</div>
+
+{#snippet typeCard(type: SessionType, description: string, action: string)}
+	<div class="flex flex-col rounded-lg border bg-card p-4">
+		<h2 class="text-sm font-semibold">{$t(type.labelKey)}</h2>
+		<p class="mt-1 flex-1 text-xs text-muted-foreground">{description}</p>
+		<div class="mt-4"><Button size="sm" onclick={() => openCreate(type)}>{action}</Button></div>
+	</div>
+{/snippet}
+
+<div class="mb-8 grid grid-cols-1 gap-4 md:grid-cols-3">
+	<OpenHoursCard events={items} onChanged={() => load(true)} />
+	{@render typeCard(WEBINAR, $t('liveEvents.cards.webinar'), $t('liveEvents.cards.webinarAction'))}
+	{@render typeCard(ONBOARDING, $t('liveEvents.cards.onboarding'), $t('liveEvents.cards.onboardingAction'))}
 </div>
 
 {#if loading}
@@ -1005,7 +1159,7 @@
 				{#each series as s (s.id)}
 					<li class="flex flex-wrap items-center gap-3 border-b px-4 py-3 last:border-0">
 						<div class="min-w-0 flex-1">
-							<p class="font-medium">{s.title} <span class="text-xs font-normal text-muted-foreground">· {kindLabel(s.kind)}</span></p>
+							<p class="font-medium">{s.title} <span class="text-xs font-normal text-muted-foreground">· {kindLabel(s.kind, $t)}</span></p>
 							<p class="text-xs text-muted-foreground">{seriesSummary(s)}</p>
 							<p class="text-xs text-muted-foreground">
 								{seriesHosts(s)} · {s.join_url ? $t('liveEvents.series.linkFixedShort') : $t('liveEvents.series.linkFreshShort')}
@@ -1044,9 +1198,19 @@
 			{/if}
 			{$t('liveEvents.shownCount', { count: visible.length })}
 		</p>
+		<div class="flex gap-1" role="group" aria-label={$t('liveEvents.view.label')}>
+			<Button size="sm" variant={view === 'calendar' ? 'default' : 'outline'} aria-pressed={view === 'calendar'} onclick={() => setView('calendar')}>
+				{$t('liveEvents.view.calendar')}
+			</Button>
+			<Button size="sm" variant={view === 'list' ? 'default' : 'outline'} aria-pressed={view === 'list'} onclick={() => setView('list')}>
+				{$t('liveEvents.view.list')}
+			</Button>
+		</div>
 	</div>
 
-	{#if visible.length === 0}
+	{#if view === 'calendar'}
+		<SessionCalendar events={calendarEvents} onSelect={openDetail} />
+	{:else if visible.length === 0}
 		<div class="rounded-lg border border-dashed p-10 text-center">
 			<p class="text-sm text-muted-foreground">{$t('liveEvents.empty')}</p>
 		</div>
@@ -1083,7 +1247,7 @@
 									{#if e.series_id}<Badge variant="outline" class="ml-1 text-[10px]">{$t('liveEvents.recurringBadge')}</Badge>{/if}
 								</p>
 								<p class="text-xs text-muted-foreground">
-									{kindLabel(e.kind)}{e.auto_start && e.status === 'scheduled' && e.scheduled_start_at ? ` · ${$t('liveEvents.autoStartShort')}` : ''}
+									{kindLabel(e.kind, $t)}{e.auto_start && e.status === 'scheduled' && e.scheduled_start_at ? ` · ${$t('liveEvents.autoStartShort')}` : ''}
 								</p>
 							</td>
 							<td class="px-4 py-3">{e.host_name || $t('common.emDash')}</td>
@@ -1162,10 +1326,10 @@
 				<p class="mt-0.5 text-xs text-muted-foreground">{$t('liveEvents.history.subtitle')}</p>
 			</div>
 			<Select.Root type="single" value={historyKind} onValueChange={(v) => { historyKind = v ?? ''; loadHistory(true); }}>
-				<Select.Trigger class="w-48" aria-label={$t('liveEvents.history.filterLabel')}>{historyKind ? kindLabel(historyKind) : $t('liveEvents.history.allKinds')}</Select.Trigger>
+				<Select.Trigger class="w-48" aria-label={$t('liveEvents.history.filterLabel')}>{historyKind ? kindLabel(historyKind, $t) : $t('liveEvents.history.allKinds')}</Select.Trigger>
 				<Select.Content>
 					<Select.Item value="" label={$t('liveEvents.history.allKinds')}>{$t('liveEvents.history.allKinds')}</Select.Item>
-					{#each knownKinds as k}<Select.Item value={k} label={kindLabel(k)}>{kindLabel(k)}</Select.Item>{/each}
+					{#each knownKinds as k}<Select.Item value={k} label={kindLabel(k, $t)}>{kindLabel(k, $t)}</Select.Item>{/each}
 				</Select.Content>
 			</Select.Root>
 		</div>
@@ -1188,7 +1352,7 @@
 							<tr class="border-b last:border-0">
 								<td class="px-4 py-3">
 									<p class="font-medium">{e.title}</p>
-									<p class="text-xs text-muted-foreground">{kindLabel(e.kind)}</p>
+									<p class="text-xs text-muted-foreground">{kindLabel(e.kind, $t)}</p>
 								</td>
 								<td class="px-4 py-3">{e.host_name || $t('common.emDash')}</td>
 								<td class="px-4 py-3">
@@ -1231,10 +1395,10 @@
 			<div class="space-y-1.5">
 				<Label for="embed-kind">{$t('liveEvents.embed.kindLabel')}</Label>
 				<Select.Root type="single" value={embedKind} onValueChange={(v) => (embedKind = v ?? '')}>
-					<Select.Trigger id="embed-kind" class="w-full sm:w-64">{embedKind ? kindLabel(embedKind) : $t('liveEvents.embed.everyKind')}</Select.Trigger>
+					<Select.Trigger id="embed-kind" class="w-full sm:w-64">{embedKind ? kindLabel(embedKind, $t) : $t('liveEvents.embed.everyKind')}</Select.Trigger>
 					<Select.Content>
 						<Select.Item value="" label={$t('liveEvents.embed.everyKind')}>{$t('liveEvents.embed.everyKind')}</Select.Item>
-						{#each knownKinds as k}<Select.Item value={k} label={kindLabel(k)}>{kindLabel(k)}</Select.Item>{/each}
+						{#each knownKinds as k}<Select.Item value={k} label={kindLabel(k, $t)}>{kindLabel(k, $t)}</Select.Item>{/each}
 					</Select.Content>
 				</Select.Root>
 				<p class="text-xs text-muted-foreground">{$t('liveEvents.embed.kindHint')}</p>

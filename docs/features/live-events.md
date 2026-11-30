@@ -354,12 +354,57 @@ manage it; any member may read.
 
 ## Admin UI
 
-`/admin/live-events` (sidebar → Scheduling → Live events, every member): list with status
-badges (live pulses), host, schedule in the viewer's zone, copy-join-link; "New live event"
-dialog (title, description, kind, optional start/end via DatePicker + time, "Start now",
-host picker for admins, manual link, auto flags); per-row Start / End / Cancel (End and
-Cancel through `ConfirmDialog`, Cancel destructive); an Embed card with copyable iframe and
-widget snippets. The list re-polls every 30 s so sweep transitions show without a reload.
+`/admin/live-events` (sidebar → Scheduling → Live events, every member). The page re-polls
+every 30 s so sweep transitions show without a reload.
+
+**Three session types beside the free-text kind.** A typed kind was easy to get wrong (a
+typo is a new kind no host page shows), so the page offers a card per type. The types and
+their kinds are one list in `frontend/src/lib/live-sessions.ts`:
+
+| Card | Kind | Saved title |
+|---|---|---|
+| Open hours | `office_hours` | `Open hours` |
+| Webinar | `webinar` | `Webinar: <topic>` |
+| Group onboarding | `weekly_onboarding` | `Onboarding: <topic>` |
+
+The API is unchanged: `kind` is still any slug. "New live event" in the header is the form
+for anything else: a title saved as typed and a Kind field that takes any slug. The Edit
+and series dialogs pick the type from a select (the three types, `test`, and the row's own
+kind when it is none of those).
+
+- **Open hours switch.** On starts an open-hours session at once (`start_now`) on the
+  workspace's standing room; off ends every live open-hours session. If a scheduled
+  open-hours session starts within the next 30 minutes (or is inside its window), the
+  switch starts that one instead of adding a second. "Join office hours" opens the live
+  session's link, or the standing room while it is off. A session started this way has no
+  scheduled end, so the sweep's `liveEventMaxRunning` ends a forgotten one.
+- **Standing room.** Open hours are on the same link every time. `GET
+  /v1/settings/live-room` → `{"room_url": "…"}` (any member); `PATCH` with
+  `{"room_url": "https://…"}` (admin; `""` clears it). Stored in
+  `server_settings.live_room_url` (fork migration 00015). Only the switch reads it: a
+  session created through the API keeps the `join_url` the caller sent.
+- **The room fills itself.** With no room set, the switch starts the session with no link,
+  the host's calendar mints one as for any `start_now`, and the page then calls `POST
+  /v1/settings/live-room/adopt` with `{"live_event_id": "…"}`, which keeps that link as the
+  room. Anyone who may manage the session may call it: it stores only the link of a live
+  `office_hours` session that Calnode minted (`join_url_minted`), and only while the room
+  is empty (otherwise it answers with the room, unchanged; anything else is a 409).
+  "Create new link" in the Room link dialog (admin) clears the room, so the next session
+  mints a new link and keeps it. The link is minted at a session start, never on its own,
+  because a meeting link comes from a calendar event.
+- **Webinar and Group onboarding** open one dialog: topic, description, host (admins),
+  "Start now" or a start and optional end. The join link, the auto flags and the invite
+  switch sit under "More options". "Schedule and add another" keeps the dialog open for
+  the next one-off.
+- **Calendar view** (the default; List is one click away and the choice is remembered in
+  the browser). A month grid in the viewer's zone of every scheduled and live session plus
+  the loaded history, tinted by type. A session opens a detail dialog with Edit, Start now
+  / End and Cancel. Series occurrences exist four weeks ahead (`liveSeriesHorizon`), so
+  later months show one-off sessions only.
+- **List view:** status badges (live pulses), host, schedule, copy-join-link, and per-row
+  Edit / Start / End / Cancel (End and Cancel through `ConfirmDialog`, Cancel destructive).
+- "New live event", "New recurring series", the session history and the Embed card are as
+  before.
 
 ## Tests
 
@@ -369,4 +414,6 @@ sweep with a fixed clock, page headers, widget headers),
 `live_events_internal_test.go` (default participants minus host on `ExtraAttendees`),
 `public_pages_i18n_test.go` (`/live` in French by `Accept-Language` and German by `?lang=`;
 the feed's `labels` only with `lang`, and its matching rules) and
-`public_pages_i18n_internal_test.go` (every string lookup is sent and defined).
+`public_pages_i18n_internal_test.go` (every string lookup is sent and defined),
+and `live_room_test.go` (the standing room: member read, admin write, http(s) only, and
+which session may be adopted as the room).

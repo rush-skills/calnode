@@ -54,6 +54,13 @@ exact tag (`ghcr.io/calnode/calnode:0.1.0`) if you need stability between upgrad
 Fork changes (rush-skills/calnode) not yet in an upstream release. See docs/FORK.md.
 
 ### Added (fork)
+- **Live events page: Open hours, Webinar and Group onboarding beside "New live event".**
+  Open hours is a switch with "Join office hours" beside it, on one standing room: the
+  first session's meeting link is kept and reused, an admin can paste a link or ask for a
+  new one. Webinar and Group onboarding each open a short form with no kind to type, and
+  "Schedule and add another" for lining several up. "New live event" stays for any other
+  kind. Sessions show in a month calendar (the list is one click away).
+  `/v1/settings/live-room`, docs/features/live-events.md.
 - **Recurring live events.** A series repeats weekly (chosen weekdays, every N weeks) at a
   wall-clock time in its own timezone, so 17:00 Europe/Sofia stays 17:00 across daylight
   saving. It can skip dates or whole periods, rotate hosts, and use either one standing

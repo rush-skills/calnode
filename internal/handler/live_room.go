@@ -1,0 +1,125 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+)
+
+// fork: the standing room for open hours (docs/features/live-events.md, "Open hours
+// switch"). It is one workspace-wide link that the admin's Live events page puts on the
+// open-hours session it starts, so the room is the same whoever hosts. Nothing else reads
+// it: a session created through the API keeps whatever join_url the caller sent.
+//
+// The room fills itself: while it is empty, the page starts a session with no link, the
+// host's calendar mints one, and the page hands that session to AdoptLiveRoom, which
+// keeps the minted link as the room. An admin clears it to get a new link the same way.
+
+// liveRoomURL returns the stored standing room link, or "" when none is set.
+func (h *Handler) liveRoomURL(ctx context.Context) (string, error) {
+	var raw string
+	err := h.db.QueryRowContext(ctx,
+		`SELECT COALESCE(live_room_url, '') FROM server_settings WHERE id = 1`).Scan(&raw)
+	return raw, err
+}
+
+// GetLiveRoomSettings handles GET /v1/settings/live-room. Any member may read it: the
+// link is what every host joins, and it is published on the live page while a session
+// is on anyway.
+func (h *Handler) GetLiveRoomSettings(w http.ResponseWriter, r *http.Request) {
+	if _, ok := userFromContext(r.Context()); !ok {
+		h.writeError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+	room, err := h.liveRoomURL(r.Context())
+	if err != nil {
+		h.logger.ErrorContext(r.Context(), "live room settings: load", "error", err)
+		h.writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	h.writeJSON(w, http.StatusOK, map[string]any{"room_url": room})
+}
+
+// PatchLiveRoomSettings handles PATCH /v1/settings/live-room (admin). room_url is a
+// pointer so an omitted field keeps the stored link while "" clears it.
+func (h *Handler) PatchLiveRoomSettings(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
+	if h.demoMode {
+		h.writeError(w, http.StatusServiceUnavailable, "not available in the demo")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+	var req struct {
+		RoomURL *string `json:"room_url"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		h.writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if req.RoomURL != nil {
+		room := strings.TrimSpace(*req.RoomURL)
+		if room != "" && !validJoinURL(room) {
+			h.writeError(w, http.StatusBadRequest, "room_url must be an http(s) URL")
+			return
+		}
+		if _, err := h.db.ExecContext(r.Context(),
+			`UPDATE server_settings SET live_room_url = ?, updated_at = datetime('now') WHERE id = 1`, room); err != nil {
+			h.logger.ErrorContext(r.Context(), "live room settings: update", "error", err)
+			h.writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+	}
+	h.GetLiveRoomSettings(w, r)
+}
+
+// AdoptLiveRoom handles POST /v1/settings/live-room/adopt: keep the link of a live
+// open-hours session as the standing room. Anyone who may manage that session may call
+// it, because it can only ever store a link Calnode minted itself and only while no room
+// is set. A room that is already set is returned unchanged, so two hosts flipping the
+// switch at once end up on the first one's link.
+func (h *Handler) AdoptLiveRoom(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		h.writeError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+	if h.demoMode {
+		h.writeError(w, http.StatusServiceUnavailable, "not available in the demo")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	var req struct {
+		LiveEventID string `json:"live_event_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		h.writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	ev, err := h.loadLiveEvent(r.Context(), req.LiveEventID)
+	if err != nil || !canManageLiveEvent(user, ev) {
+		// One answer for "no such session" and "not yours", as the live-events routes give.
+		h.writeError(w, http.StatusNotFound, "live event not found")
+		return
+	}
+	if !adoptableLiveRoom(ev) {
+		h.writeError(w, http.StatusConflict, "only a live open-hours session with a link Calnode created can become the room")
+		return
+	}
+	if _, err := h.db.ExecContext(r.Context(), `
+		UPDATE server_settings SET live_room_url = ?, updated_at = datetime('now')
+		WHERE id = 1 AND COALESCE(live_room_url, '') = ''`, ev.JoinURL); err != nil {
+		h.logger.ErrorContext(r.Context(), "live room settings: adopt", "error", err, "live_event_id", ev.ID)
+		h.writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	h.GetLiveRoomSettings(w, r)
+}
+
+// adoptableLiveRoom: the session is open hours, is on, and its link came from the host's
+// calendar provider rather than from a caller.
+func adoptableLiveRoom(ev *liveEvent) bool {
+	return ev.Kind == liveEventKindOfficeHours && ev.Status == liveStatusLive && ev.JoinURL != "" && ev.JoinURLMinted
+}

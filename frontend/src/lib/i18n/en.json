@@ -2179,6 +2179,55 @@
 		},
 		"recurringBadge": "Recurring",
 		"autoStartShort": "auto-start",
+		"type": {
+			"officeHours": "Open hours",
+			"webinar": "Webinar",
+			"onboarding": "Group onboarding",
+			"test": "Test"
+		},
+		"cards": {
+			"webinar": "A one-off session with its own topic. Schedule as many ahead as you like.",
+			"webinarAction": "New webinar",
+			"onboarding": "A walkthrough for a group of new customers.",
+			"onboardingAction": "New onboarding session"
+		},
+		"openHours": {
+			"off": "Off. Turn it on when you are in the room. It also turns off by itself if you forget.",
+			"on": "Live since {time} · {host}",
+			"switchLabel": "Open hours",
+			"join": "Join office hours",
+			"noRoom": "No room link yet. Turning open hours on creates one and keeps it for next time.",
+			"room": {
+				"edit": "Room link",
+				"title": "Open hours room",
+				"description": "One fixed meeting link, the same whoever hosts. Sessions started with the switch use it. If it is empty, the first session creates a link and keeps it.",
+				"label": "Meeting link",
+				"new": "Create new link",
+				"newHint": "Want a different room? The next time open hours are turned on, a new meeting link is created and kept from then on.",
+				"saved": "Room link saved.",
+				"newDone": "The next open hours session will create a new link.",
+				"error": "Could not save the room link"
+			},
+			"toast": {
+				"on": "Open hours are on.",
+				"off": "Open hours are off."
+			},
+			"error": {
+				"on": "Could not turn open hours on",
+				"off": "Could not turn open hours off",
+				"room": "Could not load the room link"
+			}
+		},
+		"view": {
+			"label": "View",
+			"calendar": "Calendar",
+			"list": "List"
+		},
+		"calendar": {
+			"today": "Today",
+			"undated": "No date yet",
+			"horizonHint": "Recurring sessions show four weeks ahead."
+		},
 		"status": {
 			"scheduled": "Scheduled",
 			"live": "Live",
@@ -2243,6 +2292,11 @@
 			"kind": "Kind",
 			"kindSavedAs": "Will be saved as",
 			"kindHint": "Type a new name to create a separate kind (e.g. webinar). Each kind can be shown on its own page or widget.",
+			"type": "Type",
+			"topic": "Topic",
+			"topicPlaceholder": "What the session is about",
+			"savedAs": "Saved as “{title}”",
+			"moreOptions": "More options",
 			"host": "Host",
 			"me": "Me",
 			"startNow": "Start now",
@@ -2261,9 +2315,12 @@
 		},
 		"create": {
 			"title": "New live event",
+			"webinarTitle": "New webinar",
+			"onboardingTitle": "New group onboarding session",
 			"description": "The join link is a Google Meet (or Teams) on the host’s connected calendar; the workspace’s default participants are invited unless you turn that off. Paste a link to use your own instead.",
 			"goLive": "Go live",
-			"schedule": "Schedule"
+			"schedule": "Schedule",
+			"another": "Schedule and add another"
 		},
 		"edit": {
 			"title": "Edit live event",
