@@ -584,6 +584,10 @@ func New(ctx context.Context, cfg *config.Config, db *sql.DB, logger *slog.Logge
 	mux.HandleFunc("GET /v1/live-series/{id}", h.RequireAuth(h.GetLiveSeries))
 	mux.HandleFunc("PATCH /v1/live-series/{id}", h.RequireAuth(h.PatchLiveSeries))
 	mux.HandleFunc("DELETE /v1/live-series/{id}", h.RequireAuth(h.EndLiveSeries))
+	// fork: the standing open-hours room the admin's Live events page starts sessions on.
+	mux.HandleFunc("GET /v1/settings/live-room", h.RequireAuth(h.GetLiveRoomSettings))
+	mux.HandleFunc("PATCH /v1/settings/live-room", settingsRL(h.RequireAuth(h.PatchLiveRoomSettings)))
+	mux.HandleFunc("POST /v1/settings/live-room/adopt", settingsRL(h.RequireAuth(h.AdoptLiveRoom)))
 	// The status feed is read-only public data polled by every embedded widget and iframe,
 	// so it is CORS-open to any origin (set by the handler, independent of the booking
 	// widget's EMBED_ALLOWED_ORIGINS). The limit is a flood guard, not a quota: each viewer

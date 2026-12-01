@@ -429,6 +429,8 @@ export type LiveEvent = {
 	auto_end: boolean;
 	/** The session's join link (minted Meet/Teams link or a manual override). */
 	join_url: string;
+	/** The link was created by the host's calendar (Meet/Teams), not typed in. */
+	join_url_minted: boolean;
 	has_calendar_event: boolean;
 	/** Whether the workspace's default participants (a notetaker) are invited. */
 	invite_default_participants: boolean;

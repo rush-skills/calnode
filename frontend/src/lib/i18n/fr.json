@@ -2179,6 +2179,62 @@
 		},
 		"recurringBadge": "Récurrent",
 		"autoStartShort": "démarrage auto",
+		"type": {
+			"officeHours": "Permanence",
+			"webinar": "Webinaire",
+			"onboarding": "Intégration en groupe",
+			"test": "Test"
+		},
+		"cards": {
+			"webinar": "Une session ponctuelle avec son propre sujet. Planifiez-en autant que vous voulez à l'avance.",
+			"webinarAction": "Nouveau webinaire",
+			"onboarding": "Une présentation pour un groupe de nouveaux clients.",
+			"onboardingAction": "Nouvelle session d'intégration"
+		},
+		"openHours": {
+			"off": "Désactivée. Activez-la quand vous êtes dans la salle. Elle se désactive aussi toute seule en cas d'oubli.",
+			"on": "En direct depuis {time} · {host}",
+			"switchLabel": "Permanence",
+			"join": "Rejoindre la permanence",
+			"noRoom": "Pas encore de lien de salle. Activer la permanence en crée un et le conserve pour la suite.",
+			"room": {
+				"edit": "Lien de la salle",
+				"title": "Salle de la permanence",
+				"description": "Un lien de réunion fixe, le même quel que soit l'hôte. Les sessions lancées avec l'interrupteur l'utilisent. S'il est vide, la première session crée un lien et le conserve.",
+				"label": "Lien de réunion",
+				"new": "Créer un nouveau lien",
+				"newHint": "Besoin d'une autre salle ? À la prochaine activation de la permanence, un nouveau lien de réunion est créé puis conservé.",
+				"saved": "Lien de la salle enregistré.",
+				"newDone": "La prochaine permanence créera un nouveau lien.",
+				"error": "Impossible d'enregistrer le lien de la salle"
+			},
+			"toast": {
+				"on": "La permanence est activée.",
+				"off": "La permanence est désactivée.",
+				"alreadyOn": "La permanence est déjà activée.",
+				"otherRoom": "La permanence est activée, dans une autre salle que celle que vous avez ouverte. Utilisez de nouveau « Rejoindre la permanence ».",
+				"offMine": "Votre session est terminée. La permanence d'un autre hôte est toujours en cours."
+			},
+			"error": {
+				"on": "Impossible d'activer la permanence",
+				"off": "Impossible de désactiver la permanence",
+				"room": "Impossible de charger le lien de la salle",
+				"notYours": "Cette session appartient à un autre hôte. Seuls cet hôte ou un administrateur peuvent la terminer."
+			}
+		},
+		"view": {
+			"label": "Affichage",
+			"calendar": "Calendrier",
+			"list": "Liste"
+		},
+		"calendar": {
+			"today": "Aujourd'hui",
+			"undated": "Pas encore de date",
+			"horizonHint": "Les sessions récurrentes apparaissent quatre semaines à l'avance.",
+			"pastFiltered": "Les sessions passées suivent le filtre de l'historique : {kind} uniquement.",
+			"pastPartial": "Les sessions passées plus anciennes ne sont pas encore chargées.",
+			"loadOlder": "Charger les sessions plus anciennes"
+		},
 		"status": {
 			"scheduled": "Planifié",
 			"live": "En direct",
@@ -2243,6 +2299,11 @@
 			"kind": "Type",
 			"kindSavedAs": "Sera enregistré sous",
 			"kindHint": "Saisissez un nouveau nom pour créer un type distinct (par ex. webinar). Chaque type peut avoir sa propre page ou son propre widget.",
+			"type": "Type",
+			"topic": "Sujet",
+			"topicPlaceholder": "De quoi parle la session",
+			"savedAs": "Enregistré sous « {title} »",
+			"moreOptions": "Plus d'options",
 			"host": "Hôte",
 			"me": "Moi",
 			"startNow": "Commencer maintenant",
@@ -2261,9 +2322,12 @@
 		},
 		"create": {
 			"title": "Nouvel événement en direct",
+			"webinarTitle": "Nouveau webinaire",
+			"onboardingTitle": "Nouvelle session d'intégration en groupe",
 			"description": "Le lien est une réunion Google Meet (ou Teams) sur l'agenda connecté de l'hôte ; les participants par défaut de l'espace sont invités, sauf si vous le désactivez. Collez un lien pour utiliser le vôtre.",
 			"goLive": "Passer en direct",
-			"schedule": "Planifier"
+			"schedule": "Planifier",
+			"another": "Planifier et en ajouter un autre"
 		},
 		"edit": {
 			"title": "Modifier l'événement en direct",
