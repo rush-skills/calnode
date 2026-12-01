@@ -89,7 +89,7 @@ func TestLiveRoomAdopt(t *testing.T) {
 	mustStatus(t, adopt(adminKey, "nope"), http.StatusNotFound, "unknown session")
 
 	minted := create(adminKey, `{"title":"Open hours","start_now":true}`)
-	mustStatus(t, adopt(memberKey, minted), http.StatusNotFound, "someone else's session")
+	mustStatus(t, adopt(memberKey, minted), http.StatusForbidden, "someone else's session")
 	rec := adopt(adminKey, minted)
 	mustStatus(t, rec, http.StatusOK, "adopt")
 	if got := liveBody(t, rec)["room_url"]; got != "https://meet.google.com/abc-defg-hij" {

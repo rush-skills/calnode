@@ -373,11 +373,20 @@ and series dialogs pick the type from a select (the three types, `test`, and the
 kind when it is none of those).
 
 - **Open hours switch.** On starts an open-hours session at once (`start_now`) on the
-  workspace's standing room; off ends every live open-hours session. If a scheduled
-  open-hours session starts within the next 30 minutes (or is inside its window), the
-  switch starts that one instead of adding a second. "Join office hours" opens the live
-  session's link, or the standing room while it is off. A session started this way has no
-  scheduled end, so the sweep's `liveEventMaxRunning` ends a forgotten one.
+  workspace's standing room; off ends the live open-hours sessions the user may end (all
+  of them for an admin, their own for a member; another host's is left on and the member
+  is told). If a scheduled open-hours session the user may manage starts within the next
+  30 minutes (or is inside its window), the switch starts that one instead of adding a
+  second. It goes live on its own link, because the people invited already have it; only
+  one with no link takes the room. "Join office hours" opens the live session's link, or
+  the standing room while it is off. A session started this way has no scheduled end, so
+  the sweep's `liveEventMaxRunning` ends a forgotten one.
+- **The switch reads again before it acts.** The page's list is polled every 30 seconds
+  and the room is read when the page opens, so both can be stale. Each flip first reads
+  the active sessions and the room: if open hours are already live it starts nothing and
+  says so, and a new session gets the room as it is now. The API itself has no
+  one-live-session rule, so two hosts flipping within the same moment can still both go
+  live; the second then stays on the link it was started with.
 - **Standing room.** Open hours are on the same link every time. `GET
   /v1/settings/live-room` → `{"room_url": "…"}` (any member); `PATCH` with
   `{"room_url": "https://…"}` (admin; `""` clears it). Stored in
@@ -388,7 +397,8 @@ kind when it is none of those).
   /v1/settings/live-room/adopt` with `{"live_event_id": "…"}`, which keeps that link as the
   room. Anyone who may manage the session may call it: it stores only the link of a live
   `office_hours` session that Calnode minted (`join_url_minted`), and only while the room
-  is empty (otherwise it answers with the room, unchanged; anything else is a 409).
+  is empty (otherwise it answers with the room, unchanged; anything else is a 409; an
+  unknown session is a 404 and someone else's a 403, as on the live-events routes).
   "Create new link" in the Room link dialog (admin) clears the room, so the next session
   mints a new link and keeps it. The link is minted at a session start, never on its own,
   because a meeting link comes from a calendar event.
@@ -400,7 +410,11 @@ kind when it is none of those).
   the browser). A month grid in the viewer's zone of every scheduled and live session plus
   the loaded history, tinted by type. A session opens a detail dialog with Edit, Start now
   / End and Cancel. Series occurrences exist four weeks ahead (`liveSeriesHorizon`), so
-  later months show one-off sessions only.
+  later months show one-off sessions only. Past sessions are the history pages the page
+  has loaded (25 a page, narrowed by the History filter): while more exist, or a filter
+  is on, a line under the grid says so and "Load older sessions" reads the next page.
+  When a session finishes, only the first history page is read again and merged in, so
+  the loaded pages stay.
 - **List view:** status badges (live pulses), host, schedule, copy-join-link, and per-row
   Edit / Start / End / Cancel (End and Cancel through `ConfirmDialog`, Cancel destructive).
 - "New live event", "New recurring series", the session history and the Embed card are as

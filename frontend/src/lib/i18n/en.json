@@ -2210,12 +2210,15 @@
 			},
 			"toast": {
 				"on": "Open hours are on.",
-				"off": "Open hours are off."
+				"off": "Open hours are off.",
+				"alreadyOn": "Open hours are already on.",
+				"offMine": "Your session has ended. Another host's open hours are still on."
 			},
 			"error": {
 				"on": "Could not turn open hours on",
 				"off": "Could not turn open hours off",
-				"room": "Could not load the room link"
+				"room": "Could not load the room link",
+				"notYours": "This session belongs to another host. Only they or an admin can end it."
 			}
 		},
 		"view": {
@@ -2226,7 +2229,10 @@
 		"calendar": {
 			"today": "Today",
 			"undated": "No date yet",
-			"horizonHint": "Recurring sessions show four weeks ahead."
+			"horizonHint": "Recurring sessions show four weeks ahead.",
+			"pastFiltered": "Past sessions follow the History filter: {kind} only.",
+			"pastPartial": "Older past sessions are not loaded yet.",
+			"loadOlder": "Load older sessions"
 		},
 		"status": {
 			"scheduled": "Scheduled",

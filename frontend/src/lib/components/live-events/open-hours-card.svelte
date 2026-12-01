@@ -11,16 +11,21 @@
 	import { Label } from '$lib/components/ui/label';
 	import { Switch } from '$lib/components/ui/switch';
 	import { t, tr, localeTag } from '$lib/i18n';
-	import { OFFICE_HOURS, SESSION_TYPES, dueOpenHours } from '$lib/live-sessions';
+	import { OFFICE_HOURS, SESSION_TYPES, canManageSession, dueOpenHours, liveOpenHours } from '$lib/live-sessions';
 	import { toast } from 'svelte-sonner';
 
-	let { events, onChanged }: { events: LiveEvent[]; onChanged: () => void | Promise<void> } = $props();
+	// `ready`: the page has loaded its list once. Until then the card cannot tell on from off.
+	let {
+		events,
+		ready = true,
+		onChanged
+	}: { events: LiveEvent[]; ready?: boolean; onChanged: () => void | Promise<void> } = $props();
 
 	const OPEN_HOURS_TITLE = SESSION_TYPES[0].titlePrefix;
 
 	let roomUrl = $state('');
 	let busy = $state(false);
-	const live = $derived(events.filter((e) => e.kind === OFFICE_HOURS && e.status === 'live'));
+	const live = $derived(liveOpenHours(events));
 	const isOn = $derived(live.length > 0);
 	// While it is on, Join goes where the customers go, even if that is not the standing room.
 	const joinUrl = $derived(live[0]?.join_url || roomUrl);
@@ -41,19 +46,42 @@
 		}
 	});
 
-	// On the standing room. While there is none, the host's calendar creates a link and
-	// that link becomes the room, so the next session (whoever hosts) is on the same one.
-	async function turnOn() {
-		const ev = await startSession();
-		if (!roomUrl && ev.join_url_minted) await keepAsRoom(ev);
+	const mine = (e: LiveEvent) => canManageSession($currentUser, e);
+
+	// The page's list can be half a minute old and the room is another tab's to change, so
+	// the switch reads both again right before it acts. Without this a second host could
+	// start a second session, or start one on a link that is no longer the room.
+	async function latest(): Promise<LiveEvent[]> {
+		const [list, room] = await Promise.all([
+			api.get<{ live_events: LiveEvent[] }>('/v1/live-events?status=active&limit=200'),
+			api.get<{ room_url: string }>('/v1/settings/live-room')
+		]);
+		roomUrl = room.room_url ?? '';
+		return list.live_events ?? [];
 	}
 
-	function startSession() {
-		const due = dueOpenHours(events, Date.now());
-		if (due) return api.post<LiveEvent>(`/v1/live-events/${due.id}/start`);
-		const body: LiveEventInput = { title: OPEN_HOURS_TITLE, kind: OFFICE_HOURS, start_now: true };
-		if (roomUrl) body.join_url = roomUrl;
-		return api.post<LiveEvent>('/v1/live-events', body);
+	// On the standing room. While there is none, the host's calendar creates a link and
+	// that link becomes the room, so the next session (whoever hosts) is on the same one.
+	// Returns the catalogue key of what to tell the host.
+	async function turnOn(): Promise<string> {
+		const now = await latest();
+		if (liveOpenHours(now).length > 0) return 'liveEvents.openHours.toast.alreadyOn';
+		const ev = await startSession(now);
+		if (!roomUrl && ev.join_url_minted) await keepAsRoom(ev);
+		return 'liveEvents.openHours.toast.on';
+	}
+
+	async function startSession(now: LiveEvent[]) {
+		const due = dueOpenHours(now.filter(mine), Date.now());
+		if (!due) {
+			const body: LiveEventInput = { title: OPEN_HOURS_TITLE, kind: OFFICE_HOURS, start_now: true };
+			if (roomUrl) body.join_url = roomUrl;
+			return api.post<LiveEvent>('/v1/live-events', body);
+		}
+		// A scheduled session keeps its own link, because the people invited already have
+		// it. Only one with no link at all takes the room, so it can still go live.
+		if (roomUrl && !due.join_url) await api.patch<LiveEvent>(`/v1/live-events/${due.id}`, { join_url: roomUrl });
+		return api.post<LiveEvent>(`/v1/live-events/${due.id}/start`);
 	}
 
 	async function keepAsRoom(ev: LiveEvent) {
@@ -65,16 +93,21 @@
 		}
 	}
 
-	async function turnOff() {
-		for (const e of live) await api.post<LiveEvent>(`/v1/live-events/${e.id}/end`);
+	// Off ends the sessions this user may end: all of them for an admin, their own for a
+	// member. Another host's session is left on and the host is told so.
+	async function turnOff(): Promise<string> {
+		const on = liveOpenHours(await latest());
+		const own = on.filter(mine);
+		if (on.length > 0 && own.length === 0) throw new Error(tr('liveEvents.openHours.error.notYours'));
+		for (const e of own) await api.post<LiveEvent>(`/v1/live-events/${e.id}/end`);
+		return own.length < on.length ? 'liveEvents.openHours.toast.offMine' : 'liveEvents.openHours.toast.off';
 	}
 
 	async function toggle(on: boolean) {
-		if (busy || on === isOn) return;
+		if (busy || !ready || on === isOn) return;
 		busy = true;
 		try {
-			await (on ? turnOn() : turnOff());
-			toast.success(tr(on ? 'liveEvents.openHours.toast.on' : 'liveEvents.openHours.toast.off'));
+			toast.success(tr(await (on ? turnOn() : turnOff())));
 		} catch (e: any) {
 			toast.error(e.message || tr(on ? 'liveEvents.openHours.error.on' : 'liveEvents.openHours.error.off'));
 		} finally {
@@ -158,7 +191,7 @@
 		</div>
 		<Switch
 			bind:checked={() => isOn, (v) => toggle(v)}
-			disabled={busy}
+			disabled={busy || !ready}
 			aria-label={$t('liveEvents.openHours.switchLabel')}
 		/>
 	</div>

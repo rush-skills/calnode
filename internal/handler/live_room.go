@@ -2,7 +2,9 @@ package handler
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 )
@@ -78,8 +80,9 @@ func (h *Handler) PatchLiveRoomSettings(w http.ResponseWriter, r *http.Request) 
 // AdoptLiveRoom handles POST /v1/settings/live-room/adopt: keep the link of a live
 // open-hours session as the standing room. Anyone who may manage that session may call
 // it, because it can only ever store a link Calnode minted itself and only while no room
-// is set. A room that is already set is returned unchanged, so two hosts flipping the
-// switch at once end up on the first one's link.
+// is set. A room that is already set is returned unchanged: when two hosts flip the
+// switch at once the first link is the room, and the second session stays on the link it
+// was started with.
 func (h *Handler) AdoptLiveRoom(w http.ResponseWriter, r *http.Request) {
 	user, ok := userFromContext(r.Context())
 	if !ok {
@@ -98,10 +101,8 @@ func (h *Handler) AdoptLiveRoom(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	ev, err := h.loadLiveEvent(r.Context(), req.LiveEventID)
-	if err != nil || !canManageLiveEvent(user, ev) {
-		// One answer for "no such session" and "not yours", as the live-events routes give.
-		h.writeError(w, http.StatusNotFound, "live event not found")
+	ev, ok := h.liveRoomCandidate(w, r, user, req.LiveEventID)
+	if !ok {
 		return
 	}
 	if !adoptableLiveRoom(ev) {
@@ -116,6 +117,26 @@ func (h *Handler) AdoptLiveRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.GetLiveRoomSettings(w, r)
+}
+
+// liveRoomCandidate loads the session an adopt names and answers as the live-events
+// routes do (loadManagedLiveEvent): 404 for no such session, 403 for one the caller may
+// not manage, and a logged 500 for anything else, so a database error is not mistaken
+// for a missing session.
+func (h *Handler) liveRoomCandidate(w http.ResponseWriter, r *http.Request, user AuthUser, id string) (*liveEvent, bool) {
+	ev, err := h.loadLiveEvent(r.Context(), id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		h.writeError(w, http.StatusNotFound, "live event not found")
+	case err != nil:
+		h.logger.ErrorContext(r.Context(), "live room settings: load session", "error", err, "live_event_id", id)
+		h.writeError(w, http.StatusInternalServerError, "internal error")
+	case !canManageLiveEvent(user, ev):
+		h.writeError(w, http.StatusForbidden, "only the creator, the host or an admin can manage this live event")
+	default:
+		return ev, true
+	}
+	return nil, false
 }
 
 // adoptableLiveRoom: the session is open hours, is on, and its link came from the host's

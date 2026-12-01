@@ -61,6 +61,19 @@ export function shortTitle(e: LiveEvent): string {
 	return rest || e.title;
 }
 
+/** The API's rule for who may start, end or edit a session: an admin, its creator or its host. */
+export function canManageSession(
+	user: { id: string; is_admin?: boolean } | null | undefined,
+	e: LiveEvent
+): boolean {
+	return !!user && (!!user.is_admin || e.created_by === user.id || e.host_user_id === user.id);
+}
+
+/** The open-hours sessions that are live in `events`. */
+export function liveOpenHours(events: LiveEvent[]): LiveEvent[] {
+	return events.filter((e) => e.kind === OFFICE_HOURS && e.status === 'live');
+}
+
 /** How early the open-hours switch picks up a scheduled session instead of adding one. */
 const DUE_WINDOW_MS = 30 * 60_000;
 const DEFAULT_LENGTH_MS = 60 * 60_000;
@@ -68,7 +81,8 @@ const DEFAULT_LENGTH_MS = 60 * 60_000;
 /**
  * The scheduled open-hours session the switch should start: one that begins within the
  * next half hour or is inside its window. Starting that one, rather than a new session,
- * keeps a second "live" row from appearing when its own start time comes.
+ * keeps a second "live" row from appearing when its own start time comes. Pass only the
+ * sessions the viewer may manage: the API refuses to start anyone else's.
  */
 export function dueOpenHours(events: LiveEvent[], now: number): LiveEvent | undefined {
 	return events

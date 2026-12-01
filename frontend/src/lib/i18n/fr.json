@@ -2210,12 +2210,15 @@
 			},
 			"toast": {
 				"on": "La permanence est activée.",
-				"off": "La permanence est désactivée."
+				"off": "La permanence est désactivée.",
+				"alreadyOn": "La permanence est déjà activée.",
+				"offMine": "Votre session est terminée. La permanence d'un autre hôte est toujours en cours."
 			},
 			"error": {
 				"on": "Impossible d'activer la permanence",
 				"off": "Impossible de désactiver la permanence",
-				"room": "Impossible de charger le lien de la salle"
+				"room": "Impossible de charger le lien de la salle",
+				"notYours": "Cette session appartient à un autre hôte. Seuls cet hôte ou un administrateur peuvent la terminer."
 			}
 		},
 		"view": {
@@ -2226,7 +2229,10 @@
 		"calendar": {
 			"today": "Aujourd'hui",
 			"undated": "Pas encore de date",
-			"horizonHint": "Les sessions récurrentes apparaissent quatre semaines à l'avance."
+			"horizonHint": "Les sessions récurrentes apparaissent quatre semaines à l'avance.",
+			"pastFiltered": "Les sessions passées suivent le filtre de l'historique : {kind} uniquement.",
+			"pastPartial": "Les sessions passées plus anciennes ne sont pas encore chargées.",
+			"loadOlder": "Charger les sessions plus anciennes"
 		},
 		"status": {
 			"scheduled": "Planifié",

@@ -29,6 +29,7 @@
 	import {
 		OFFICE_HOURS,
 		SESSION_TYPES,
+		canManageSession,
 		kindLabel,
 		localYMD,
 		normKind,
@@ -168,7 +169,7 @@
 			// sweep, another tab): it is in the history now, so that is read again.
 			const finished = items.some((e) => !next.some((n) => n.id === e.id));
 			items = next;
-			if (finished) loadHistory(true);
+			if (finished) refreshHistoryHead();
 		} catch (e: any) {
 			if (!quiet) toast.error(e.message || tr('liveEvents.error.load'));
 		} finally {
@@ -184,21 +185,42 @@
 		}
 	}
 
+	async function historyPage(offset: number, kind: string): Promise<LiveEvent[]> {
+		const kindQ = kind ? `&kind=${encodeURIComponent(kind)}` : '';
+		const res = await api.get<{ live_events: LiveEvent[] }>(
+			`/v1/live-events?status=history&limit=${HISTORY_PAGE}&offset=${offset}${kindQ}`
+		);
+		return res.live_events ?? [];
+	}
+
 	async function loadHistory(reset = false) {
 		historyLoading = true;
 		try {
-			const offset = reset ? 0 : history.length;
-			const kindQ = historyKind ? `&kind=${encodeURIComponent(historyKind)}` : '';
-			const res = await api.get<{ live_events: LiveEvent[] }>(
-				`/v1/live-events?status=history&limit=${HISTORY_PAGE}&offset=${offset}${kindQ}`
-			);
-			const page = res.live_events ?? [];
+			const page = await historyPage(reset ? 0 : history.length, historyKind);
 			history = reset ? page : [...history, ...page];
 			historyMore = page.length === HISTORY_PAGE;
 		} catch (e: any) {
 			toast.error(e.message || tr('liveEvents.error.history'));
 		} finally {
 			historyLoading = false;
+		}
+	}
+
+	// A session that just finished is new at the top of the history. Only the first page
+	// is read again and merged in by id, so the pages opened with "Load more" stay, and
+	// with them the calendar's older chips and an open detail dialog. Quiet: the 30 s poll
+	// calls this, and the next finished session tries again.
+	async function refreshHistoryHead() {
+		const kind = historyKind;
+		try {
+			const page = await historyPage(0, kind);
+			if (kind !== historyKind) return; // the filter changed meanwhile; its own load wins
+			const head = new Set(page.map((e) => e.id));
+			const loaded = history.length;
+			history = [...page, ...history.filter((e) => !head.has(e.id))];
+			historyMore = page.length === HISTORY_PAGE && (historyMore || loaded <= HISTORY_PAGE);
+		} catch {
+			// Nothing lost: the list keeps what it had.
 		}
 	}
 	function duration(e: LiveEvent): string {
@@ -273,8 +295,7 @@
 		return tr(`liveEvents.status.${s}`);
 	}
 	function canManage(e: LiveEvent): boolean {
-		const u = $currentUser;
-		return !!u && (u.is_admin || e.created_by === u.id || e.host_user_id === u.id);
+		return canManageSession($currentUser, e);
 	}
 
 	function openCreate(type: SessionType | null) {
@@ -444,7 +465,7 @@
 		if (ev.status === 'ended' || ev.status === 'cancelled') {
 			// Finished: out of the active list, into history.
 			items = items.filter((e) => e.id !== ev.id);
-			loadHistory(true);
+			refreshHistoryHead();
 			return;
 		}
 		items = items.map((e) => (e.id === ev.id ? ev : e));
@@ -838,6 +859,8 @@
 				</div>
 			{/if}
 
+			<!-- A native <details>: the app's ui kit has no collapsible, and this one needs no
+			     script and keeps keyboard and screen-reader support. -->
 			<details class="rounded-md border px-3 py-2">
 				<summary class="cursor-pointer text-sm font-medium">{$t('liveEvents.form.moreOptions')}</summary>
 				<div class="mt-3 space-y-4">
@@ -1141,7 +1164,7 @@
 {/snippet}
 
 <div class="mb-8 grid grid-cols-1 gap-4 md:grid-cols-3">
-	<OpenHoursCard events={items} onChanged={() => load(true)} />
+	<OpenHoursCard events={items} ready={!loading} onChanged={() => load(true)} />
 	{@render typeCard(WEBINAR, $t('liveEvents.cards.webinar'), $t('liveEvents.cards.webinarAction'))}
 	{@render typeCard(ONBOARDING, $t('liveEvents.cards.onboarding'), $t('liveEvents.cards.onboardingAction'))}
 </div>
@@ -1209,7 +1232,14 @@
 	</div>
 
 	{#if view === 'calendar'}
-		<SessionCalendar events={calendarEvents} onSelect={openDetail} />
+		<SessionCalendar
+			events={calendarEvents}
+			onSelect={openDetail}
+			pastFilter={historyKind ? kindLabel(historyKind, $t) : ''}
+			olderAvailable={historyMore}
+			olderLoading={historyLoading}
+			onLoadOlder={() => loadHistory(false)}
+		/>
 	{:else if visible.length === 0}
 		<div class="rounded-lg border border-dashed p-10 text-center">
 			<p class="text-sm text-muted-foreground">{$t('liveEvents.empty')}</p>

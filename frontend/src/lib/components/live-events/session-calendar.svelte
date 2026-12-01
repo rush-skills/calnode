@@ -17,7 +17,24 @@
 		shortTitle
 	} from '$lib/live-sessions';
 
-	let { events, onSelect }: { events: LiveEvent[]; onSelect: (e: LiveEvent) => void } = $props();
+	// Past sessions are the history rows the page has loaded, so they can be incomplete:
+	// `olderAvailable` says more history exists, `pastFilter` names the History filter (its
+	// kind's label) when one narrows them. Both are said under the grid, with a way to load more.
+	let {
+		events,
+		onSelect,
+		pastFilter = '',
+		olderAvailable = false,
+		olderLoading = false,
+		onLoadOlder
+	}: {
+		events: LiveEvent[];
+		onSelect: (e: LiveEvent) => void;
+		pastFilter?: string;
+		olderAvailable?: boolean;
+		olderLoading?: boolean;
+		onLoadOlder?: () => void;
+	} = $props();
 
 	const today = new Date();
 	let year = $state(today.getFullYear());
@@ -70,6 +87,9 @@
 	}
 </script>
 
+<!-- The chip is a plain <button>, not the ui kit's Button: it is a one-line cell in a
+     dense month grid (time + truncated title, tinted by type), and Button's fixed height,
+     centred label and variants do not fit that. -->
 {#snippet chip(e: LiveEvent)}
 	<button
 		type="button"
@@ -135,6 +155,20 @@
 		{/each}
 		<span class="ml-auto">{$t('liveEvents.calendar.horizonHint')}</span>
 	</div>
+
+	{#if olderAvailable || pastFilter}
+		<div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-t p-3 text-xs text-muted-foreground">
+			{#if pastFilter}
+				<span>{$t('liveEvents.calendar.pastFiltered', { kind: pastFilter })}</span>
+			{/if}
+			{#if olderAvailable}
+				<span>{$t('liveEvents.calendar.pastPartial')}</span>
+				<Button variant="outline" size="sm" disabled={olderLoading} onclick={() => onLoadOlder?.()}>
+					{olderLoading ? $t('common.loading') : $t('liveEvents.calendar.loadOlder')}
+				</Button>
+			{/if}
+		</div>
+	{/if}
 
 	{#if undated.length > 0}
 		<div class="border-t p-3">
