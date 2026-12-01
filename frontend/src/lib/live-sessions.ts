@@ -90,6 +90,24 @@ export function dueOpenHours(events: LiveEvent[], now: number): LiveEvent | unde
 		.sort((a, b) => Date.parse(a.scheduled_start_at!) - Date.parse(b.scheduled_start_at!))[0];
 }
 
+/**
+ * Where open hours are, or will be once the switch is flipped: the live session's link;
+ * else the link of the scheduled session the switch would start (its own, or the room
+ * when it has none); else the room. The Join button and the switch both go through
+ * this, so a host who joins first and switches on second is where the customers are sent.
+ * `mine` says which sessions the viewer may manage.
+ */
+export function openHoursPlan(
+	events: LiveEvent[],
+	room: string,
+	now: number,
+	mine: (e: LiveEvent) => boolean
+): { live: LiveEvent[]; due?: LiveEvent; url: string } {
+	const live = liveOpenHours(events);
+	const due = live.length > 0 ? undefined : dueOpenHours(events.filter(mine), now);
+	return { live, due, url: live[0]?.join_url || due?.join_url || room };
+}
+
 function isDue(e: LiveEvent, now: number): boolean {
 	if (!e.scheduled_start_at) return false;
 	const start = Date.parse(e.scheduled_start_at);

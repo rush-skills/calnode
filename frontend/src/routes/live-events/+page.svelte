@@ -24,6 +24,7 @@
 	import { Combobox } from '$lib/components/ui/combobox';
 	import { prefs, timezoneOptions, canonicalTz, weekDays } from '$lib/prefs';
 	import { t, tr, localeTag } from '$lib/i18n';
+	import CopyLinkButton from '$lib/components/live-events/copy-link-button.svelte';
 	import OpenHoursCard from '$lib/components/live-events/open-hours-card.svelte';
 	import SessionCalendar from '$lib/components/live-events/session-calendar.svelte';
 	import {
@@ -51,6 +52,11 @@
 	let historyKind = $state('');
 	let historyMore = $state(false);
 	let historyLoading = $state(false);
+	// How many rows the paging has read from the server. Not history.length: finished
+	// sessions are also merged in by id (intoHistory), outside the server's order.
+	let historyRead = 0;
+	// The standing open-hours room, read with every poll so the card's Join is current.
+	let liveRoom = $state('');
 	// Embed card: which kind the snippets are for ('' = every kind).
 	let embedKind = $state('');
 	let series = $state<LiveSeries[]>([]);
@@ -162,18 +168,27 @@
 	);
 
 	async function load(quiet = false) {
+		loadRoom(quiet);
 		try {
 			const res = await api.get<{ live_events: LiveEvent[] }>('/v1/live-events?status=active&limit=200');
 			const next = res.live_events ?? [];
 			// A session that left the active list ended or was cancelled (by the switch, the
-			// sweep, another tab): it is in the history now, so that is read again.
-			const finished = items.some((e) => !next.some((n) => n.id === e.id));
+			// sweep, another tab): it belongs in the history now.
+			const gone = items.filter((e) => !next.some((n) => n.id === e.id));
 			items = next;
-			if (finished) refreshHistoryHead();
+			if (gone.length > 0) fetchFinished(gone.map((e) => e.id));
 		} catch (e: any) {
 			if (!quiet) toast.error(e.message || tr('liveEvents.error.load'));
 		} finally {
 			loading = false;
+		}
+	}
+
+	async function loadRoom(quiet: boolean) {
+		try {
+			liveRoom = (await api.get<{ room_url: string }>('/v1/settings/live-room')).room_url ?? '';
+		} catch (e: any) {
+			if (!quiet) toast.error(e.message || tr('liveEvents.openHours.error.room'));
 		}
 	}
 
@@ -185,19 +200,19 @@
 		}
 	}
 
-	async function historyPage(offset: number, kind: string): Promise<LiveEvent[]> {
-		const kindQ = kind ? `&kind=${encodeURIComponent(kind)}` : '';
-		const res = await api.get<{ live_events: LiveEvent[] }>(
-			`/v1/live-events?status=history&limit=${HISTORY_PAGE}&offset=${offset}${kindQ}`
-		);
-		return res.live_events ?? [];
-	}
-
 	async function loadHistory(reset = false) {
 		historyLoading = true;
 		try {
-			const page = await historyPage(reset ? 0 : history.length, historyKind);
-			history = reset ? page : [...history, ...page];
+			const offset = reset ? 0 : historyRead;
+			const kindQ = historyKind ? `&kind=${encodeURIComponent(historyKind)}` : '';
+			const res = await api.get<{ live_events: LiveEvent[] }>(
+				`/v1/live-events?status=history&limit=${HISTORY_PAGE}&offset=${offset}${kindQ}`
+			);
+			const page = res.live_events ?? [];
+			// A row merged in by intoHistory can come round again in a later page: keep one.
+			const have = new Set(reset ? [] : history.map((e) => e.id));
+			history = reset ? page : [...history, ...page.filter((e) => !have.has(e.id))];
+			historyRead = offset + page.length;
 			historyMore = page.length === HISTORY_PAGE;
 		} catch (e: any) {
 			toast.error(e.message || tr('liveEvents.error.history'));
@@ -206,22 +221,23 @@
 		}
 	}
 
-	// A session that just finished is new at the top of the history. Only the first page
-	// is read again and merged in by id, so the pages opened with "Load more" stay, and
-	// with them the calendar's older chips and an open detail dialog. Quiet: the 30 s poll
-	// calls this, and the next finished session tries again.
-	async function refreshHistoryHead() {
-		const kind = historyKind;
-		try {
-			const page = await historyPage(0, kind);
-			if (kind !== historyKind) return; // the filter changed meanwhile; its own load wins
-			const head = new Set(page.map((e) => e.id));
-			const loaded = history.length;
-			history = [...page, ...history.filter((e) => !head.has(e.id))];
-			historyMore = page.length === HISTORY_PAGE && (historyMore || loaded <= HISTORY_PAGE);
-		} catch {
-			// Nothing lost: the list keeps what it had.
-		}
+	// Sessions that just finished go to the top of the history as they are, by id. Reading
+	// the first page again would not do: the API lists ended sessions before cancelled
+	// ones, so a new cancellation can sit past the first page and be missed. The loaded
+	// pages stay, and with them the calendar's older chips and an open detail dialog.
+	function intoHistory(rows: LiveEvent[]) {
+		const fresh = rows.filter(
+			(e) => (e.status === 'ended' || e.status === 'cancelled') && (!historyKind || e.kind === historyKind)
+		);
+		if (fresh.length === 0) return;
+		const ids = new Set(fresh.map((e) => e.id));
+		history = [...fresh, ...history.filter((e) => !ids.has(e.id))];
+	}
+
+	// The poll only knows which sessions left the active list; this reads what became of them.
+	async function fetchFinished(ids: string[]) {
+		const rows = await Promise.all(ids.map((id) => api.get<LiveEvent>(`/v1/live-events/${id}`).catch(() => null)));
+		intoHistory(rows.filter((e): e is LiveEvent => !!e));
 	}
 	function duration(e: LiveEvent): string {
 		if (!e.started_at || !e.ended_at) return tr('common.emDash');
@@ -465,7 +481,7 @@
 		if (ev.status === 'ended' || ev.status === 'cancelled') {
 			// Finished: out of the active list, into history.
 			items = items.filter((e) => e.id !== ev.id);
-			refreshHistoryHead();
+			intoHistory([ev]);
 			return;
 		}
 		items = items.map((e) => (e.id === ev.id ? ev : e));
@@ -758,7 +774,7 @@
 				{#if detail.join_url}
 					<div class="flex items-center gap-2">
 						<a href={detail.join_url} target="_blank" rel="noopener noreferrer" class="min-w-0 flex-1 truncate text-xs underline">{detail.join_url}</a>
-						<Button variant="ghost" size="sm" onclick={() => copy(detail!.join_url, tr('liveEvents.table.joinLink'))}>{$t('common.copy')}</Button>
+						<CopyLinkButton url={detail.join_url} />
 					</div>
 				{/if}
 			</div>
@@ -866,7 +882,10 @@
 				<div class="mt-3 space-y-4">
 					<div class="space-y-1.5">
 						<Label for="le-join">{$t('liveEvents.form.joinLink')} <span class="font-normal text-muted-foreground">{$t('liveEvents.form.optionalOverride')}</span></Label>
-						<Input id="le-join" type="url" bind:value={form.join_url} placeholder="https://…" />
+						<div class="flex items-center gap-2">
+							<Input id="le-join" type="url" bind:value={form.join_url} placeholder="https://…" />
+							{#if form.join_url.trim()}<CopyLinkButton url={form.join_url} />{/if}
+						</div>
 					</div>
 
 					<div class="flex flex-wrap gap-6">
@@ -964,7 +983,10 @@
 					{$t('liveEvents.form.joinLink')}
 					{#if !editIsLive}<span class="font-normal text-muted-foreground">{$t('liveEvents.form.optionalOverride')}</span>{/if}
 				</Label>
-				<Input id="le-edit-join" type="url" bind:value={editForm.join_url} placeholder="https://…" />
+				<div class="flex items-center gap-2">
+					<Input id="le-edit-join" type="url" bind:value={editForm.join_url} placeholder="https://…" />
+					{#if editForm.join_url.trim()}<CopyLinkButton url={editForm.join_url} />{/if}
+				</div>
 				{#if !editIsLive && !editForm.join_url.trim()}
 					<p class="text-xs text-muted-foreground">{$t('liveEvents.edit.mintHint')}</p>
 				{/if}
@@ -1118,7 +1140,10 @@
 					</label>
 				</div>
 				{#if sForm.link_mode === 'fixed'}
-					<Input type="url" bind:value={sForm.join_url} placeholder="https://meet.google.com/…" aria-label={$t('liveEvents.form.joinLink')} />
+					<div class="flex items-center gap-2">
+						<Input type="url" bind:value={sForm.join_url} placeholder="https://meet.google.com/…" aria-label={$t('liveEvents.form.joinLink')} />
+						{#if sForm.join_url.trim()}<CopyLinkButton url={sForm.join_url} />{/if}
+					</div>
 				{/if}
 			</div>
 
@@ -1164,7 +1189,7 @@
 {/snippet}
 
 <div class="mb-8 grid grid-cols-1 gap-4 md:grid-cols-3">
-	<OpenHoursCard events={items} ready={!loading} onChanged={() => load(true)} />
+	<OpenHoursCard events={items} bind:roomUrl={liveRoom} ready={!loading} onChanged={() => load(true)} />
 	{@render typeCard(WEBINAR, $t('liveEvents.cards.webinar'), $t('liveEvents.cards.webinarAction'))}
 	{@render typeCard(ONBOARDING, $t('liveEvents.cards.onboarding'), $t('liveEvents.cards.onboardingAction'))}
 </div>

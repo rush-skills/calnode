@@ -378,9 +378,15 @@ kind when it is none of those).
   is told). If a scheduled open-hours session the user may manage starts within the next
   30 minutes (or is inside its window), the switch starts that one instead of adding a
   second. It goes live on its own link, because the people invited already have it; only
-  one with no link takes the room. "Join office hours" opens the live session's link, or
-  the standing room while it is off. A session started this way has no scheduled end, so
+  one with no link takes the room. A session started this way has no scheduled end, so
   the sweep's `liveEventMaxRunning` ends a forgotten one.
+- **Join and the switch agree on the room** (`openHoursPlan` in `live-sessions.ts`): the
+  live session's link; else the link of the due session the switch would start; else the
+  standing room. So "Join office hours" while it is off already opens the room the
+  session will be in, and the host who joins first and switches on second is where the
+  customers are sent. The page reads the room with every 30-second poll. If the session
+  still goes live on another link than the one the host opened (the room changed in
+  between), the toast says so and asks to join again.
 - **The switch reads again before it acts.** The page's list is polled every 30 seconds
   and the room is read when the page opens, so both can be stale. Each flip first reads
   the active sessions and the room: if open hours are already live it starts nothing and
@@ -396,12 +402,17 @@ kind when it is none of those).
   the host's calendar mints one as for any `start_now`, and the page then calls `POST
   /v1/settings/live-room/adopt` with `{"live_event_id": "…"}`, which keeps that link as the
   room. Anyone who may manage the session may call it: it stores only the link of a live
-  `office_hours` session that Calnode minted (`join_url_minted`), and only while the room
-  is empty (otherwise it answers with the room, unchanged; anything else is a 409; an
-  unknown session is a 404 and someone else's a 403, as on the live-events routes).
-  "Create new link" in the Room link dialog (admin) clears the room, so the next session
-  mints a new link and keeps it. The link is minted at a session start, never on its own,
-  because a meeting link comes from a calendar event.
+  one-off `office_hours` session that Calnode minted (`join_url_minted`), and only while
+  the room is empty (otherwise it answers with the room, unchanged; anything else is a
+  409; an unknown session is a 404 and someone else's a 403, as on the live-events
+  routes). "Create new link" in the Room link dialog (admin) clears the room, so the next
+  session the switch creates mints a new link and keeps it. The clear is stamped
+  (`server_settings.live_room_reset_at`), and a link older than that is never taken back:
+  not a session created before the clear, and not a series occurrence, whose link the
+  series shares or which was made weeks ahead. A due series session therefore still goes
+  live on its own link after a clear, and the room stays empty until the switch next
+  creates a session. The link is minted at a session start, never on its own, because a
+  meeting link comes from a calendar event.
 - **Webinar and Group onboarding** open one dialog: topic, description, host (admins),
   "Start now" or a start and optional end. The join link, the auto flags and the invite
   switch sit under "More options". "Schedule and add another" keeps the dialog open for
@@ -413,8 +424,13 @@ kind when it is none of those).
   later months show one-off sessions only. Past sessions are the history pages the page
   has loaded (25 a page, narrowed by the History filter): while more exist, or a filter
   is on, a line under the grid says so and "Load older sessions" reads the next page.
-  When a session finishes, only the first history page is read again and merged in, so
-  the loaded pages stay.
+  A session that finishes is put at the top of the history by id (the action's own
+  answer, or a `GET` of each session the poll saw leave the active list), so the loaded
+  pages stay. Reading the first page again would miss a new cancellation: the list
+  orders ended sessions before cancelled ones.
+- **Copy button beside a meeting link** in every dialog that shows one: the session
+  detail, Edit, "New live event" and the series dialog (once the field has a link), and
+  the Room link dialog. It copies what is in the field, saved or not.
 - **List view:** status badges (live pulses), host, schedule, copy-join-link, and per-row
   Edit / Start / End / Cancel (End and Cancel through `ConfirmDialog`, Cancel destructive).
 - "New live event", "New recurring series", the session history and the Embed card are as

@@ -2212,6 +2212,7 @@
 				"on": "Open hours are on.",
 				"off": "Open hours are off.",
 				"alreadyOn": "Open hours are already on.",
+				"otherRoom": "Open hours are on, in a different room than the one you opened. Use Join office hours again.",
 				"offMine": "Your session has ended. Another host's open hours are still on."
 			},
 			"error": {

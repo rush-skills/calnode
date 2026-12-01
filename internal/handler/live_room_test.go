@@ -1,9 +1,11 @@
 package handler_test
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/calnode/calnode/internal/handler"
 )
@@ -96,9 +98,35 @@ func TestLiveRoomAdopt(t *testing.T) {
 		t.Fatalf("room_url after adopt = %v; want the minted link", got)
 	}
 
+	// "Create new link" clears the room, and a link from before that is not taken back:
+	// not a session that already existed, and not a series occurrence.
+	mustStatus(t, liveRoomReq(h, adminKey, http.MethodPatch, `{"room_url":""}`), http.StatusOK, "clear")
+	if _, err := db.Exec(`UPDATE live_events SET created_at = '2020-01-01T00:00:00Z' WHERE id = ?`, minted); err != nil {
+		t.Fatal(err)
+	}
+	mustStatus(t, adopt(adminKey, minted), http.StatusConflict, "a session from before the reset")
+	fresh := create(adminKey, `{"title":"Open hours","start_now":true}`)
+	rec = seriesReq(h, adminKey, http.MethodPost, "", fmt.Sprintf(`{"title":"Open hours","kind":"office_hours",
+		"timezone":"UTC","weekdays":[0,1,2,3,4,5,6],"start_time":"23:30","duration_minutes":30,"start_date":%q}`,
+		time.Now().UTC().Format("2006-01-02")))
+	mustStatus(t, rec, http.StatusCreated, "create series")
+	seriesID := liveBody(t, rec)["series"].(map[string]any)["id"]
+	if _, err := db.Exec(`UPDATE live_events SET series_id = ?, occurrence_date = '2020-01-01' WHERE id = ?`, seriesID, fresh); err != nil {
+		t.Fatal(err)
+	}
+	mustStatus(t, adopt(adminKey, fresh), http.StatusConflict, "a series occurrence")
+	if _, err := db.Exec(`UPDATE live_events SET series_id = NULL, occurrence_date = NULL WHERE id = ?`, fresh); err != nil {
+		t.Fatal(err)
+	}
+	rec = adopt(adminKey, fresh)
+	mustStatus(t, rec, http.StatusOK, "a one-off session created after the reset")
+	if got := liveBody(t, rec)["room_url"]; got == "" {
+		t.Fatalf("room_url after adopting the new session is empty; want its minted link")
+	}
+
 	// A set room stays: adopting again answers with the room, unchanged.
 	mustStatus(t, liveRoomReq(h, adminKey, http.MethodPatch, `{"room_url":"https://meet.google.com/kept"}`), http.StatusOK, "admin set")
-	rec = adopt(adminKey, minted)
+	rec = adopt(adminKey, fresh)
 	mustStatus(t, rec, http.StatusOK, "adopt with a room set")
 	if got := liveBody(t, rec)["room_url"]; got != "https://meet.google.com/kept" {
 		t.Fatalf("room_url after second adopt = %v; want the set room kept", got)

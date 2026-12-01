@@ -2212,6 +2212,7 @@
 				"on": "La permanence est activée.",
 				"off": "La permanence est désactivée.",
 				"alreadyOn": "La permanence est déjà activée.",
+				"otherRoom": "La permanence est activée, dans une autre salle que celle que vous avez ouverte. Utilisez de nouveau « Rejoindre la permanence ».",
 				"offMine": "Votre session est terminée. La permanence d'un autre hôte est toujours en cours."
 			},
 			"error": {
